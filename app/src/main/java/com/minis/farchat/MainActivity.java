@@ -161,7 +161,7 @@ public class MainActivity extends Activity implements ChatClient.Listener {
         if (store.messages().isEmpty()) {
             addSystem("频道口令：" + prefs.getString("topic", "")
                     + "\n服务器：" + prefs.getString("server", "")
-                    + "\n\n把口令发给对方，对方也填同一个口令就能跨网络聊天。\n\n发图片/视频需要自建 relay（默认 ntfy.sh 只支持文字）。");
+                    + "\n\n把口令发给对方，对方也填同一个口令就能跨网络聊天。\n\n图片/视频优先上传自建 relay，没有 relay 时上传到公共文件站再发链接。");
         }
         refresh();
         refreshStatus();
@@ -214,7 +214,34 @@ public class MainActivity extends Activity implements ChatClient.Listener {
     }
 
     private boolean ownerMode() {
-        return prefs.getBoolean("ownerMode", true);
+        return prefs.getBoolean("ownerMode", false);
+    }
+
+    private void promptOwnerPassword() {
+        final EditText passwordField = new EditText(this);
+        passwordField.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        passwordField.setHint("密码");
+        LinearLayout box = new LinearLayout(this);
+        box.setPadding(dp(20), dp(8), dp(20), dp(0));
+        box.addView(passwordField);
+
+        new AlertDialog.Builder(this)
+                .setTitle("管理员密码")
+                .setMessage("输入密码开启/关闭管理员权限")
+                .setView(box)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("确定", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        String password = passwordField.getText().toString();
+                        if ("2580".equals(password)) {
+                            toggleOwnerMode();
+                        } else {
+                            Toast.makeText(MainActivity.this, "密码错误", Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                })
+                .show();
     }
 
     private void toggleOwnerMode() {
@@ -668,14 +695,6 @@ public class MainActivity extends Activity implements ChatClient.Listener {
     }
 
     private void pickMediaDialog() {
-        if (!client.supportsMedia()) {
-            new AlertDialog.Builder(this)
-                    .setTitle("当前服务器不支持图片/视频")
-                    .setMessage("默认 ntfy.sh 只支持文字。把服务器改成自建 relay（http://IP:8080，relay.py 已支持上传）后再试。")
-                    .setPositiveButton("好", null)
-                    .show();
-            return;
-        }
         String[] items = {"发图片", "发视频"};
         new AlertDialog.Builder(this)
                 .setItems(items, new DialogInterface.OnClickListener() {
@@ -783,7 +802,7 @@ public class MainActivity extends Activity implements ChatClient.Listener {
                         } else if (which == 1) {
                             copyTopic();
                         } else if (which == 2) {
-                            toggleOwnerMode();
+                            promptOwnerPassword();
                         } else if (which == 3) {
                             showAbout();
                         } else {
@@ -834,7 +853,7 @@ public class MainActivity extends Activity implements ChatClient.Listener {
         box.addView(author);
 
         TextView version = new TextView(this);
-        version.setText("版本 2.0.0");
+        version.setText("版本 2.1.0");
         version.setTextSize(11);
         version.setTextColor(0xFFAAAAAE);
         version.setGravity(Gravity.CENTER);
@@ -844,7 +863,7 @@ public class MainActivity extends Activity implements ChatClient.Listener {
         body.setText("跨网络文本聊天，消息经中转服务器转发，不需要双方在同一网络。\n\n"
                 + "默认服务器 ntfy.sh，也可以改成自建 relay（http://IP:8080）。\n\n"
                 + "频道口令相当于房间名，双方填同一个口令即可聊天。默认公共服务器不加密，知道口令的人都能看到消息。\n\n"
-                + "发图片/视频需要自建 relay。");
+                + "图片/视频优先上传自建 relay；没有 relay 时会上传到公共文件站（外链公开）。\n\n管理员权限需要密码开启。");
         body.setTextSize(13);
         body.setTextColor(COLOR_GRAY_TEXT);
         body.setLineSpacing(dp(2), 1f);
@@ -890,7 +909,7 @@ public class MainActivity extends Activity implements ChatClient.Listener {
 
         new AlertDialog.Builder(this)
                 .setTitle("连接设置")
-                .setMessage("发图片/视频需要自建 relay（http://IP:8080）")
+                .setMessage("服务器默认 ntfy.sh；图片/视频优先传自建 relay，没有则上传公共文件站")
                 .setView(box)
                 .setNegativeButton("取消", null)
                 .setPositiveButton("应用", new DialogInterface.OnClickListener() {
