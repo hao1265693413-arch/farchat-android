@@ -1,3 +1,11 @@
+# 远聊 FarChat 源码仓库
+
+- Android 端：仓库根目录（Gradle 工程，包名 com.minis.farchat）
+- iOS 端：`ios/` 目录（Objective-C UIKit 工程，见 `ios/README.md`）
+- 中转服务器：`ios/server/relay.py`（Python3 标准库，支持消息与文件上传）
+
+---
+
 # 远聊 FarChat Android 2.0.0
 
 与 iOS 1.2 同协议的安卓客户端（Java，原生框架，无第三方依赖）。包名 `com.minis.farchat`，minSdk 24 / target 33。
