@@ -6,12 +6,16 @@ import android.os.Looper;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -22,11 +26,21 @@ public class ChatClient {
         void onStatus(String status, boolean online);
 
         void onMessage(ChatMessage message);
+
+        void onPeerCount(int count);
+
+        void onRecall(String key);
+    }
+
+    public interface UploadCallback {
+        void onResult(String url, String error);
     }
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Set<String> seen = new HashSet<String>();
+    private final Map<String, Long> peerLastSeen = new HashMap<String, Long>();
+    private final Map<String, String> peerNames = new HashMap<String, String>();
 
     private volatile boolean running = false;
     private volatile int generation = 0;
@@ -36,6 +50,7 @@ public class ChatClient {
     private String deviceId = "";
     private String since = "";
     private Listener listener;
+    private Runnable presenceRunnable;
 
     public void setListener(Listener listener) {
         this.listener = listener;
@@ -53,13 +68,86 @@ public class ChatClient {
         synchronized (seen) {
             seen.clear();
         }
+        synchronized (peerLastSeen) {
+            peerLastSeen.clear();
+            peerNames.clear();
+        }
         running = true;
         poll(gen);
+        sendPresence();
+        schedulePresence(gen);
+        notifyPeerCount();
     }
 
     public void stop() {
         running = false;
         generation += 1;
+        if (presenceRunnable != null) {
+            main.removeCallbacks(presenceRunnable);
+            presenceRunnable = null;
+        }
+    }
+
+    public boolean supportsMedia() {
+        return server != null && !server.toLowerCase().contains("ntfy");
+    }
+
+    private void schedulePresence(final int gen) {
+        presenceRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (!running || gen != generation) return;
+                sendPresence();
+                notifyPeerCount();
+                main.postDelayed(this, 20000L);
+            }
+        };
+        main.postDelayed(presenceRunnable, 20000L);
+    }
+
+    private void sendPresence() {
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("type", "presence");
+            payload.put("u", deviceId);
+            payload.put("n", nickname);
+            payload.put("ts", System.currentTimeMillis() / 1000L);
+            postPayload(payload.toString());
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void touchPeer(String uid, String name) {
+        if (uid == null || uid.length() == 0) return;
+        if (uid.equals(deviceId)) return;
+        synchronized (peerLastSeen) {
+            peerLastSeen.put(uid, System.currentTimeMillis());
+            if (name != null && name.length() > 0) {
+                peerNames.put(uid, name);
+            }
+        }
+        notifyPeerCount();
+    }
+
+    private int computePeerCount() {
+        long cutoff = System.currentTimeMillis() - 45000L;
+        synchronized (peerLastSeen) {
+            Iterator<Map.Entry<String, Long>> iterator = peerLastSeen.entrySet().iterator();
+            while (iterator.hasNext()) {
+                if (iterator.next().getValue() < cutoff) iterator.remove();
+            }
+            return peerLastSeen.size();
+        }
+    }
+
+    private void notifyPeerCount() {
+        final int count = computePeerCount();
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                if (listener != null) listener.onPeerCount(count);
+            }
+        });
     }
 
     private void poll(final int gen) {
@@ -145,11 +233,26 @@ public class ChatClient {
                     }
                 }
 
+                String ptype = payload != null ? payload.optString("type", "chat") : "chat";
+                if ("presence".equals(ptype)) {
+                    touchPeer(payload.optString("u", ""), payload.optString("n", ""));
+                    continue;
+                }
+                if ("recall".equals(ptype)) {
+                    String key = payload.optString("k", "");
+                    if (key.length() > 0) postRecall(key);
+                    continue;
+                }
+
                 String sender = "对方";
                 String text = raw;
                 String uid = null;
                 String key = null;
                 double payloadTime = 0;
+                String mediaURL = "";
+                String mediaType = "";
+                String mediaName = "";
+                double mediaSize = 0;
 
                 if (payload != null) {
                     uid = payload.optString("u", null);
@@ -158,11 +261,20 @@ public class ChatClient {
                     text = payload.optString("t", text);
                     key = payload.optString("k", "");
                     payloadTime = payload.optDouble("ts", 0);
+                    JSONObject media = payload.optJSONObject("media");
+                    if (media != null) {
+                        mediaURL = media.optString("url", "");
+                        mediaType = media.optString("type", "");
+                        mediaName = media.optString("name", "");
+                        mediaSize = media.optDouble("size", 0);
+                    }
                 }
+
+                touchPeer(uid, sender);
 
                 if (uid != null && uid.equals(deviceId)) continue;
                 text = text.trim();
-                if (text.length() == 0) continue;
+                if (text.length() == 0 && mediaURL.length() == 0) continue;
 
                 if (key == null || key.length() == 0) {
                     String mid = obj.optString("id", "");
@@ -195,6 +307,10 @@ public class ChatClient {
                 message.text = text;
                 message.timestamp = millis;
                 message.mine = false;
+                message.mediaURL = mediaURL;
+                message.mediaType = mediaType;
+                message.mediaName = mediaName;
+                message.mediaSize = mediaSize;
                 postMessage(message);
             } catch (Exception ignored) {
             }
@@ -202,50 +318,139 @@ public class ChatClient {
         if (latest > 0) since = String.valueOf(latest);
     }
 
+    private boolean postPayload(String body) {
+        if (server.length() == 0 || topic.length() == 0) return false;
+        try {
+            URL url = new URL(server + "/" + topic);
+            HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+            connection.setRequestMethod("POST");
+            connection.setConnectTimeout(15000);
+            connection.setReadTimeout(15000);
+            connection.setDoOutput(true);
+            connection.setRequestProperty("Content-Type", "text/plain; charset=utf-8");
+            byte[] bytes = body.getBytes("UTF-8");
+            connection.setFixedLengthStreamingMode(bytes.length);
+            OutputStream stream = connection.getOutputStream();
+            stream.write(bytes);
+            stream.close();
+            connection.getResponseCode();
+            connection.disconnect();
+            return true;
+        } catch (Exception error) {
+            return false;
+        }
+    }
+
     public String send(String text) {
         final String trimmed = text == null ? "" : text.trim();
         if (trimmed.length() == 0) return null;
         final String key = UUID.randomUUID().toString();
-        final long seconds = System.currentTimeMillis() / 1000L;
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("type", "chat");
+            payload.put("u", deviceId);
+            payload.put("n", nickname);
+            payload.put("t", trimmed);
+            payload.put("ts", System.currentTimeMillis() / 1000L);
+            payload.put("k", key);
+            if (!postPayload(payload.toString())) return null;
+            reportStatus("在线", true);
+        } catch (Exception error) {
+            reportStatus("发送失败 · 检查服务器", false);
+            return null;
+        }
+        return key;
+    }
 
+    public String sendMedia(String mediaURL, String mediaType, String mediaName, double mediaSize) {
+        if (mediaURL == null || mediaURL.length() == 0) return null;
+        final String key = UUID.randomUUID().toString();
+        try {
+            JSONObject media = new JSONObject();
+            media.put("url", mediaURL);
+            media.put("type", mediaType);
+            media.put("name", mediaName);
+            media.put("size", mediaSize);
+
+            JSONObject payload = new JSONObject();
+            payload.put("type", "chat");
+            payload.put("u", deviceId);
+            payload.put("n", nickname);
+            payload.put("t", "");
+            payload.put("ts", System.currentTimeMillis() / 1000L);
+            payload.put("k", key);
+            payload.put("media", media);
+            if (!postPayload(payload.toString())) return null;
+        } catch (Exception error) {
+            return null;
+        }
+        return key;
+    }
+
+    public void sendRecall(String key) {
+        if (key == null || key.length() == 0) return;
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("type", "recall");
+            payload.put("u", deviceId);
+            payload.put("k", key);
+            payload.put("ts", System.currentTimeMillis() / 1000L);
+            postPayload(payload.toString());
+        } catch (Exception ignored) {
+        }
+    }
+
+    public void upload(final byte[] data, final String name, final String mime, final UploadCallback callback) {
         executor.execute(new Runnable() {
             @Override
             public void run() {
+                String resultURL = null;
+                String error = null;
                 try {
-                    URL url = new URL(server + "/" + topic);
-                    HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+                    String query = server + "/upload?name=" + URLEncoder.encode(name, "UTF-8")
+                            + "&type=" + URLEncoder.encode(mime, "UTF-8");
+                    HttpURLConnection connection = (HttpURLConnection) new URL(query).openConnection();
                     connection.setRequestMethod("POST");
-                    connection.setConnectTimeout(15000);
-                    connection.setReadTimeout(15000);
+                    connection.setConnectTimeout(20000);
+                    connection.setReadTimeout(60000);
                     connection.setDoOutput(true);
-                    connection.setRequestProperty("Content-Type", "text/plain; charset=utf-8");
-
-                    JSONObject payload = new JSONObject();
-                    payload.put("u", deviceId);
-                    payload.put("n", nickname);
-                    payload.put("t", trimmed);
-                    payload.put("ts", seconds);
-                    payload.put("k", key);
-
-                    byte[] bytes = payload.toString().getBytes("UTF-8");
-                    connection.setFixedLengthStreamingMode(bytes.length);
+                    connection.setRequestProperty("Content-Type", mime);
+                    connection.setFixedLengthStreamingMode(data.length);
                     OutputStream stream = connection.getOutputStream();
-                    stream.write(bytes);
+                    stream.write(data);
                     stream.close();
-
                     int code = connection.getResponseCode();
-                    connection.disconnect();
-                    if (code >= 200 && code < 300) {
-                        reportStatus("在线", true);
+                    if (code == 200) {
+                        InputStream input = connection.getInputStream();
+                        BufferedReader reader = new BufferedReader(new InputStreamReader(input, "UTF-8"));
+                        StringBuilder builder = new StringBuilder();
+                        String line;
+                        while ((line = reader.readLine()) != null) builder.append(line);
+                        reader.close();
+                        JSONObject obj = new JSONObject(builder.toString());
+                        String relative = obj.optString("url", "");
+                        if (relative.length() > 0) {
+                            resultURL = server + relative;
+                        } else {
+                            error = "服务器返回格式不对";
+                        }
                     } else {
-                        reportStatus("发送失败 · 检查服务器", false);
+                        error = "当前服务器不支持图片/视频，需要自建 relay";
                     }
-                } catch (Exception error) {
-                    reportStatus("发送失败 · 检查服务器", false);
+                    connection.disconnect();
+                } catch (Exception exception) {
+                    error = "上传失败：" + exception.getMessage();
                 }
+                final String finalURL = resultURL;
+                final String finalError = error;
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (callback != null) callback.onResult(finalURL, finalError);
+                    }
+                });
             }
         });
-        return key;
     }
 
     private void reportStatus(final String status, final boolean online) {
@@ -262,6 +467,15 @@ public class ChatClient {
             @Override
             public void run() {
                 if (listener != null) listener.onMessage(message);
+            }
+        });
+    }
+
+    private void postRecall(final String key) {
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                if (listener != null) listener.onRecall(key);
             }
         });
     }
