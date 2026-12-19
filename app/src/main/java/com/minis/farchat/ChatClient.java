@@ -404,45 +404,12 @@ public class ChatClient {
         executor.execute(new Runnable() {
             @Override
             public void run() {
-                String resultURL = null;
-                String error = null;
-                try {
-                    String query = server + "/upload?name=" + URLEncoder.encode(name, "UTF-8")
-                            + "&type=" + URLEncoder.encode(mime, "UTF-8");
-                    HttpURLConnection connection = (HttpURLConnection) new URL(query).openConnection();
-                    connection.setRequestMethod("POST");
-                    connection.setConnectTimeout(20000);
-                    connection.setReadTimeout(60000);
-                    connection.setDoOutput(true);
-                    connection.setRequestProperty("Content-Type", mime);
-                    connection.setFixedLengthStreamingMode(data.length);
-                    OutputStream stream = connection.getOutputStream();
-                    stream.write(data);
-                    stream.close();
-                    int code = connection.getResponseCode();
-                    if (code == 200) {
-                        InputStream input = connection.getInputStream();
-                        BufferedReader reader = new BufferedReader(new InputStreamReader(input, "UTF-8"));
-                        StringBuilder builder = new StringBuilder();
-                        String line;
-                        while ((line = reader.readLine()) != null) builder.append(line);
-                        reader.close();
-                        JSONObject obj = new JSONObject(builder.toString());
-                        String relative = obj.optString("url", "");
-                        if (relative.length() > 0) {
-                            resultURL = server + relative;
-                        } else {
-                            error = "服务器返回格式不对";
-                        }
-                    } else {
-                        error = "当前服务器不支持图片/视频，需要自建 relay";
-                    }
-                    connection.disconnect();
-                } catch (Exception exception) {
-                    error = "上传失败：" + exception.getMessage();
+                String resultURL = uploadToRelay(data, name, mime);
+                if (resultURL == null) {
+                    resultURL = uploadToPublicHost(data, name, mime);
                 }
                 final String finalURL = resultURL;
-                final String finalError = error;
+                final String finalError = resultURL == null ? "上传失败：自建 relay 和公共文件站都不可用，检查网络后再试" : null;
                 main.post(new Runnable() {
                     @Override
                     public void run() {
@@ -451,6 +418,89 @@ public class ChatClient {
                 });
             }
         });
+    }
+
+    private String uploadToRelay(byte[] data, String name, String mime) {
+        try {
+            String query = server + "/upload?name=" + URLEncoder.encode(name, "UTF-8")
+                    + "&type=" + URLEncoder.encode(mime, "UTF-8");
+            HttpURLConnection connection = (HttpURLConnection) new URL(query).openConnection();
+            connection.setRequestMethod("POST");
+            connection.setConnectTimeout(20000);
+            connection.setReadTimeout(60000);
+            connection.setDoOutput(true);
+            connection.setRequestProperty("Content-Type", mime);
+            connection.setFixedLengthStreamingMode(data.length);
+            OutputStream stream = connection.getOutputStream();
+            stream.write(data);
+            stream.close();
+            int code = connection.getResponseCode();
+            String result = null;
+            if (code == 200) {
+                InputStream input = connection.getInputStream();
+                BufferedReader reader = new BufferedReader(new InputStreamReader(input, "UTF-8"));
+                StringBuilder builder = new StringBuilder();
+                String line;
+                while ((line = reader.readLine()) != null) builder.append(line);
+                reader.close();
+                JSONObject obj = new JSONObject(builder.toString());
+                String relative = obj.optString("url", "");
+                if (relative.length() > 0) result = server + relative;
+            }
+            connection.disconnect();
+            return result;
+        } catch (Exception error) {
+            return null;
+        }
+    }
+
+    private String uploadToPublicHost(byte[] data, String name, String mime) {
+        try {
+            String boundary = "FarChatBoundary" + UUID.randomUUID().toString();
+            ByteArrayOutputStream body = new ByteArrayOutputStream();
+            body.write(("--" + boundary + "\r\n").getBytes("UTF-8"));
+            body.write(("Content-Disposition: form-data; name=\"files[]\"; filename=\"" + name + "\"\r\n").getBytes("UTF-8"));
+            body.write(("Content-Type: " + mime + "\r\n\r\n").getBytes("UTF-8"));
+            body.write(data);
+            body.write(("\r\n--" + boundary + "--\r\n").getBytes("UTF-8"));
+            byte[] payload = body.toByteArray();
+
+            HttpURLConnection connection = (HttpURLConnection) new URL("https://pomf.lain.la/upload.php").openConnection();
+            connection.setRequestMethod("POST");
+            connection.setConnectTimeout(20000);
+            connection.setReadTimeout(90000);
+            connection.setDoOutput(true);
+            connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
+            connection.setRequestProperty("User-Agent", "FarChat/2.1 (Android)");
+            connection.setFixedLengthStreamingMode(payload.length);
+            OutputStream stream = connection.getOutputStream();
+            stream.write(payload);
+            stream.close();
+
+            int code = connection.getResponseCode();
+            String result = null;
+            if (code == 200) {
+                InputStream input = connection.getInputStream();
+                BufferedReader reader = new BufferedReader(new InputStreamReader(input, "UTF-8"));
+                StringBuilder builder = new StringBuilder();
+                String line;
+                while ((line = reader.readLine()) != null) builder.append(line);
+                reader.close();
+                JSONObject obj = new JSONObject(builder.toString());
+                org.json.JSONArray files = obj.optJSONArray("files");
+                if (files != null && files.length() > 0) {
+                    JSONObject first = files.optJSONObject(0);
+                    if (first != null) {
+                        String url = first.optString("url", "");
+                        if (url.length() > 0) result = url;
+                    }
+                }
+            }
+            connection.disconnect();
+            return result;
+        } catch (Exception error) {
+            return null;
+        }
     }
 
     private void reportStatus(final String status, final boolean online) {
