@@ -92,7 +92,7 @@ public class MainActivity extends Activity implements ChatClient.Listener {
         if (store.messages().isEmpty()) {
             addSystem("频道口令：" + prefs.getString("topic", "")
                     + "\n服务器：" + prefs.getString("server", "")
-                    + "\n\n把口令发给对方，对方也填同一个口令就能跨网络聊天。\n\n远聊 1.2.1 · 作者 豪 hao");
+                    + "\n\n把口令发给对方，对方也填同一个口令就能跨网络聊天。");
         }
         refresh();
         updateStatus("连接中…", false);
@@ -153,43 +153,6 @@ public class MainActivity extends Activity implements ChatClient.Listener {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(COLOR_BG);
         setContentView(root);
-
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setBackgroundColor(0xFFF7F7F9);
-        header.setPadding(dp(16), dp(8), dp(16), dp(8));
-        root.addView(header, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        ImageView authorAvatar = new ImageView(this);
-        authorAvatar.setImageResource(R.drawable.author);
-        authorAvatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        authorAvatar.setClipToOutline(true);
-        authorAvatar.setOutlineProvider(new ViewOutlineProvider() {
-            @Override
-            public void getOutline(View view, Outline outline) {
-                outline.setOval(0, 0, view.getWidth(), view.getHeight());
-            }
-        });
-        LinearLayout.LayoutParams avatarParams = new LinearLayout.LayoutParams(dp(28), dp(28));
-        avatarParams.setMargins(0, 0, dp(8), 0);
-        header.addView(authorAvatar, avatarParams);
-
-        LinearLayout headerText = new LinearLayout(this);
-        headerText.setOrientation(LinearLayout.VERTICAL);
-        TextView appTitle = new TextView(this);
-        appTitle.setText("远聊");
-        appTitle.setTextSize(16);
-        appTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        appTitle.setTextColor(0xFF111111);
-        TextView authorLine = new TextView(this);
-        authorLine.setText("作者 豪 hao");
-        authorLine.setTextSize(10);
-        authorLine.setTextColor(COLOR_GRAY_TEXT);
-        headerText.addView(appTitle);
-        headerText.addView(authorLine);
-        header.addView(headerText);
 
         statusBar = new LinearLayout(this);
         statusBar.setOrientation(LinearLayout.HORIZONTAL);
@@ -534,7 +497,7 @@ public class MainActivity extends Activity implements ChatClient.Listener {
     private void showMenu() {
         String[] items = {"连接设置", "复制频道口令", "关于远聊", "清空聊天记录"};
         new AlertDialog.Builder(this)
-                .setTitle("远聊 1.2.1 · 作者 豪 hao")
+                .setTitle("远聊")
                 .setItems(items, new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
@@ -552,10 +515,65 @@ public class MainActivity extends Activity implements ChatClient.Listener {
                 .show();
     }
 
+    private ViewOutlineProvider ovalProvider() {
+        return new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                outline.setOval(0, 0, view.getWidth(), view.getHeight());
+            }
+        };
+    }
+
     private void showAbout() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setPadding(dp(24), dp(16), dp(24), dp(8));
+
+        ImageView avatar = new ImageView(this);
+        avatar.setImageResource(R.drawable.author);
+        avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        avatar.setClipToOutline(true);
+        avatar.setOutlineProvider(ovalProvider());
+        LinearLayout.LayoutParams avatarParams = new LinearLayout.LayoutParams(dp(72), dp(72));
+        avatarParams.setMargins(0, 0, 0, dp(12));
+        box.addView(avatar, avatarParams);
+
+        TextView name = new TextView(this);
+        name.setText("远聊");
+        name.setTextSize(22);
+        name.setTypeface(Typeface.DEFAULT_BOLD);
+        name.setTextColor(0xFF111111);
+        name.setGravity(Gravity.CENTER);
+        box.addView(name);
+
+        TextView author = new TextView(this);
+        author.setText("作者 豪 hao");
+        author.setTextSize(14);
+        author.setTextColor(COLOR_GRAY_TEXT);
+        author.setGravity(Gravity.CENTER);
+        box.addView(author);
+
+        TextView version = new TextView(this);
+        version.setText("版本 1.2.2");
+        version.setTextSize(11);
+        version.setTextColor(0xFFAAAAAE);
+        version.setGravity(Gravity.CENTER);
+        box.addView(version);
+
+        TextView body = new TextView(this);
+        body.setText("跨网络文本聊天，消息经中转服务器转发，不需要双方在同一网络。\n\n"
+                + "默认服务器 ntfy.sh，也可以改成自建 relay（http://IP:8080）。\n\n"
+                + "频道口令相当于房间名，双方填同一个口令即可聊天。默认公共服务器不加密，知道口令的人都能看到消息。");
+        body.setTextSize(13);
+        body.setTextColor(COLOR_GRAY_TEXT);
+        body.setLineSpacing(dp(2), 1f);
+        body.setPadding(0, dp(16), 0, 0);
+        box.addView(body);
+
         new AlertDialog.Builder(this)
-                .setTitle("远聊 FarChat 1.2.1")
-                .setMessage("跨网络文本聊天\n作者：豪 hao\n\n默认服务器 ntfy.sh；也可以填自建 relay 地址（http://IP:8080）。")
+                .setTitle("关于远聊")
+                .setView(box)
                 .setPositiveButton("关闭", null)
                 .show();
     }
