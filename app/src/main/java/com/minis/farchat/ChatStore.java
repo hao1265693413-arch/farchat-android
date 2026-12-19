@@ -41,6 +41,18 @@ public class ChatStore {
         return true;
     }
 
+    public synchronized void markRecalled(String key) {
+        if (key == null || key.length() == 0) return;
+        boolean changed = false;
+        for (ChatMessage message : messages) {
+            if (key.equals(message.key)) {
+                message.recalled = true;
+                changed = true;
+            }
+        }
+        if (changed) save();
+    }
+
     public synchronized void clear() {
         messages.clear();
         save();
