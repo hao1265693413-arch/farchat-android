@@ -13,6 +13,11 @@ public class ChatMessage {
     public long timestamp = System.currentTimeMillis();
     public boolean mine = false;
     public boolean system = false;
+    public boolean recalled = false;
+    public String mediaURL = "";
+    public String mediaType = "";
+    public String mediaName = "";
+    public double mediaSize = 0;
 
     public ChatMessage() {
         uid = UUID.randomUUID().toString();
@@ -29,6 +34,11 @@ public class ChatMessage {
             obj.put("ts", timestamp);
             obj.put("mine", mine);
             obj.put("system", system);
+            obj.put("recalled", recalled);
+            obj.put("mediaURL", mediaURL);
+            obj.put("mediaType", mediaType);
+            obj.put("mediaName", mediaName);
+            obj.put("mediaSize", mediaSize);
         } catch (JSONException ignored) {
         }
         return obj;
@@ -37,7 +47,8 @@ public class ChatMessage {
     public static ChatMessage fromJson(JSONObject obj) {
         if (obj == null) return null;
         String text = obj.optString("text", "");
-        if (text.length() == 0) return null;
+        String mediaURL = obj.optString("mediaURL", "");
+        if (text.length() == 0 && mediaURL.length() == 0) return null;
         ChatMessage message = new ChatMessage();
         message.uid = obj.optString("id", message.uid);
         message.key = obj.optString("k", "");
@@ -46,6 +57,11 @@ public class ChatMessage {
         message.timestamp = obj.optLong("ts", message.timestamp);
         message.mine = obj.optBoolean("mine", false);
         message.system = obj.optBoolean("system", false);
+        message.recalled = obj.optBoolean("recalled", false);
+        message.mediaURL = mediaURL;
+        message.mediaType = obj.optString("mediaType", "");
+        message.mediaName = obj.optString("mediaName", "");
+        message.mediaSize = obj.optDouble("mediaSize", 0);
         return message;
     }
 
